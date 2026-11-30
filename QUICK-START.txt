@@ -1,0 +1,35 @@
+KARELESS DESKTOP QUICK START
+
+WINDOWS
+1. Quit the old Kareless with Quit & restore GPS.
+2. Extract the COMPLETE ZIP and run INSTALL-WINDOWS-APP.bat once.
+3. Use the Kareless desktop shortcut. No command prompt is required after installation.
+4. For supported iOS 27+, pair without cable: Kareless > Pair from iPhone;
+   iPhone Settings > Developer > Paired Macs > choose host > enter shown code.
+5. Scan, choose your paired iPhone and select Wi-Fi only in Settings.
+   On eduroam/shared Wi-Fi, use Device > Shared Wi-Fi Direct endpoint: enter
+   the current iPhone private IPv4 and RemotePairing port. Save and use
+   Test IP + pairing, then Test developer tunnel. A successful hotspot
+   connection does not guarantee a route to the campus developer port.
+6. Only use GPS controls after the developer-tunnel test succeeds.
+7. When done, press Restore real GPS and verify in Apple Maps.
+
+The separate small Windows launcher EXE still needs an installed Python device
+engine; only the BUILT standalone installation bundles Python.
+
+MAC: Run bash INSTALL-MAC-APP.command from the extracted folder in Terminal
+and open ~/Applications/Kareless.app.
+
+CHATGPT OR CLAUDE
+1. Type what you want in Ask Kare and expand Use ChatGPT or Claude.
+2. Choose Copy prompt, then paste it into ChatGPT or Claude.
+3. Paste its JSON reply into Kareless and select Preview imported plan.
+4. Review the route or location. Schedules are saved disabled and can be
+   enabled from Schedules when the correct iPhone is connected.
+
+OPTIONAL CLOUD: See cloud/README.md. The self-hosted API, accounts, and agent
+are a preview, not a billing-enabled production service. No Apple pairing
+credentials are uploaded.
+
+Location updates are requested, not independently GPS-verified. Wi-Fi and iOS
+changes may interrupt long sessions; review diagnostics before sharing.

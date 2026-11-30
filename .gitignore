@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+build/
+dist/
+dist-updater/
+release-artifacts/
+.env
+*.pfx
+*.p12
+*.pem
+*.key

@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#101722">
+<meta name="kareless-token" content="__KARELESS_TOKEN__">
+<title>Kareless — Location Control</title>
+<link rel="icon" type="image/png" href="/kareless.png">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.css">
+<link rel="stylesheet" href="/style.css"></head>
+<body>
+<div class="shell">
+  <aside class="rail">
+   <header class="brand"><div class="mark" role="img" aria-label="Kareless app icon"></div><div><b>Kareless</b><small>Desktop workspace · 2.22.0</small></div></header>
+   <div class="nav" role="group" aria-label="Workspace views">
+    <button class="navbtn selected" type="button" data-tab="move" aria-pressed="true"><span aria-hidden="true">◎</span> <span>Location</span></button>
+    <button class="navbtn" type="button" data-tab="assistant" aria-pressed="false"><span aria-hidden="true">✧</span> <span>Ask Kare</span></button>
+    <button class="navbtn" type="button" data-tab="route" aria-pressed="false"><span aria-hidden="true">⌁</span> <span>Routes</span></button>
+    <button class="navbtn" type="button" data-tab="schedule" aria-pressed="false"><span aria-hidden="true">◷</span> <span>Schedules</span></button>
+    <button class="navbtn" type="button" data-tab="library" aria-pressed="false"><span aria-hidden="true">▣</span> <span>Saved</span></button>
+    <button class="navbtn" type="button" data-tab="settings" aria-pressed="false"><span aria-hidden="true">⚙</span> <span>Settings</span></button>
+   </div>
+   <div class="side-scroll">
+    <section id="update-announcement" class="update-announcement" aria-label="Kareless update" hidden>
+     <p id="update-announcement-text" role="status" aria-live="polite"></p>
+     <div class="pair"><button id="review-update" class="btn primary">Review update</button><button id="dismiss-update" class="btn ghost">Later</button></div>
+    </section>
+    <div id="recovery-banner" class="recovery-banner" hidden role="alert">
+     <div class="recovery-head">⚠ &nbsp; Earlier GPS session detected</div>
+     <p id="recovery-message">The previous app session may have ended before restoring the phone's real GPS.</p>
+     <button class="btn danger wide" id="recover-device">Restore previous session</button>
+     <small>Reconnect the previous iPhone first. Verify the result in Apple Maps.</small>
+    </div>
+    <section class="device"><div class="section-top"><span>Your device</span><span id="device-pill" class="tag">NOT CHECKED</span></div>
+     <div class="device-title">◫ &nbsp; <span id="device-name">No location device selected</span></div>
+     <label class="field minor">Connection<select id="device-select"><option value="">Scan for devices</option></select></label>
+     <div class="pair"><button id="scan" class="btn ghost">↻ &nbsp;Scan</button><button id="prepare" class="btn ghost">Prepare</button><button id="diagnose" class="btn ghost">Diagnose</button></div>
+     <p class="subtle" id="device-hint">For iOS 27+, pair directly over Wi-Fi using Developer → Paired Macs. USB is optional.</p>
+     <details class="wireless-panel" id="wireless-setup">
+      <summary><b>Wi-Fi setup &amp; diagnostics</b><span id="transport-pill" class="tag">AUTO</span></summary>
+      <p class="subtle wireless-copy">Cable-free on iOS 27+: start Pair from iPhone, then on your iPhone open Settings → Developer → Paired Macs. Keep both devices on the same LAN. Older iOS versions may require one initial USB pairing.</p>
+      <div class="pair"><button class="btn ghost" id="pair-wifi" title="Connect USB and trust your iPhone first">Enable Wi-Fi</button><button class="btn ghost" id="discover-wifi">Find on network</button></div>
+      <button id="host-pair-wifi" class="btn primary wide" title="For iOS 27 or newer; enter the displayed pairing code on the iPhone">Pair from iPhone (iOS 27+)</button>
+      <div class="pair"><button id="probe-wifi" class="btn ghost">Test paired Wi-Fi link</button><button id="wifi-benchmark" class="btn ghost">Benchmark link</button></div>
+      <section class="pathfinder-panel" aria-label="Kareless Pathfinder Wi-Fi analysis">
+       <div class="wireless-head"><b>◈ Pathfinder</b><span class="tag" id="pathfinder-grade">NOT TESTED</span></div>
+       <p class="subtle wireless-copy">Read-only, authenticated Wi-Fi investigation for shared networks. Separates phone authorization, IP routing, developer-port access, RemotePairing and developer service health. No network scanning or location changes.</p>
+       <div class="pair"><button id="pathfinder-run" class="btn primary">Analyze connection</button><button id="pathfinder-export" class="btn ghost">Export report</button><button id="pathfinder-history" class="btn ghost">Recent checks</button></div>
+       <div id="pathfinder-summary" class="pathfinder-summary" role="status" aria-live="polite">Choose a paired iPhone, stop location simulation, then analyze the wireless link.</div>
+       <div id="pathfinder-metrics" class="pathfinder-metrics" aria-label="Observed wireless health">No measurements yet</div>
+       <div id="pathfinder-stages" class="pathfinder-stages" aria-label="Connection diagnostics by stage"></div>
+       <div id="pathfinder-guidance" class="pathfinder-guidance" aria-live="polite"></div>
+       <pre id="pathfinder-history-result" class="wifi-report" hidden aria-label="Recent Pathfinder check history"></pre>
+       <small class="subtle">Pathfinder checks the connection only. It cannot bypass Wi-Fi client isolation, and an open tunnel is not proof that a GPS position was applied.</small>
+      </section>
+      <div class="manual-wifi" id="manual-wifi-panel">
+       <div class="wireless-head"><b>Shared Wi-Fi · Direct endpoint</b><span class="tag">NO BONJOUR</span></div>
+       <p class="subtle wireless-copy">On eduroam or other segmented networks, Bonjour may be blocked even when direct TCP works. Enter the iPhone's current Wi-Fi IPv4 address and its advertised RemotePairing port (previously 49152 on your hotspot). The port can change on other networks.</p>
+       <div class="two">
+        <label class="field minor">iPhone IPv4<input id="wifi-direct-ip" placeholder="10.x.x.x" inputmode="decimal" autocomplete="off" spellcheck="false"></label>
+        <label class="field minor">RemotePairing TCP port<input id="wifi-direct-port" type="number" min="1" max="65535" value="49152"></label>
+       </div>
+       <div class="pair"><button id="wifi-manual-save" class="btn primary">Save direct endpoint</button><button id="wifi-manual-disable" class="btn ghost">Disable</button></div>
+       <div class="pair"><button id="wifi-direct-test" class="btn ghost">Test IP + pairing</button><button id="wifi-tunnel-test" class="btn ghost">Test developer tunnel</button></div>
+       <small id="wifi-manual-state" class="wireless-result">Select a paired iPhone to configure.</small>
+       <p class="subtle">The phone must remain authorized, and your network must permit TCP to its current RemotePairing port. This does not bypass university/client isolation or guarantee a connection on every shared Wi-Fi.</p>
+      </div>
+      <div class="pair"><button id="wifi-doctor" class="btn primary">Windows Wi-Fi Doctor</button><button id="wifi-doctor-export" class="btn ghost">Export result</button><button id="wifi-trace" class="btn ghost">Connection attempts</button></div><pre id="wifi-trace-result" class="wifi-report" hidden></pre>
+      <pre id="wifi-doctor-results" class="wifi-report" aria-live="polite" hidden></pre>
+      <small class="subtle">Windows tip: Classic desktop iTunes includes Wi-Fi capable Apple Mobile Device Service; the Microsoft Store Apple Devices service may not.</small>
+      <small id="wifi-result" class="wireless-result" aria-live="polite">Wi-Fi discovery has not been run.</small>
+     </details>
+     <p class="subtle warning" id="device-fix" hidden></p>
+     <div class="session-observer" aria-live="polite"><div class="observer-heading"><span class="pulse-dot" id="observer-dot"></span>Connection monitor <span id="observer-quality">Idle</span></div><div class="observer-stats" id="session-metrics">No session running</div><canvas id="quality-trend" class="quality-trend" width="300" height="56" aria-label="Connection quality during recent session" title="Recent 30-second GPS connection samples"></canvas></div>
+     <pre id="device-diagnostics" class="diagnostics" hidden></pre>
+     <details class="wireless-panel" id="android-panel">
+      <summary><b>Android readiness</b></summary>
+      <p class="subtle">Check your own Android phone or tablet using the official Android SDK Platform Tools. Approve USB debugging on the device. These checks do not change its location or settings.</p>
+      <label class="field minor">Android device<select id="android-device"><option value="">Scan Android devices first</option></select></label>
+      <label class="field minor">Device type<select id="android-form-factor"><option value="unknown">Not confirmed</option><option value="phone">Phone</option><option value="tablet">Tablet</option></select></label>
+      <div class="pair"><button type="button" id="android-scan" class="btn ghost">Scan Android</button><button type="button" id="android-check" class="btn ghost">Check readiness</button></div>
+      <p id="android-status" class="subtle" aria-live="polite">Android location control is not enabled in this build. Detection is not a compatibility pass.</p>
+      <pre id="android-report" class="diagnostics" hidden></pre>
+      <small class="subtle">Life360 lists Android 10+ phones and iOS 18+ iPhones, and excludes tablets and desktops. Meeting those requirements does not verify simulated location, drive detection or alerts. Mac/Windows/Linux can plan routes; changing the computer's own system location is not implemented.</small>
+     </details>
+    </section>
+    <section class="pane" id="pane-assistant" aria-label="Kareless Copilot natural language assistant">
+     <div class="section-top"><span>Ask Kare</span><span class="tag" id="copilot-mode">OFFLINE</span></div>
+     <div class="copilot-hero"><b>Say it. Preview it. Make it happen.</b><p>Tell Kare what you want: plan a trip, save a place, troubleshoot a connection, manage your account, or restore GPS. You'll approve each action before it changes anything.</p></div>
+     <label class="field" for="copilot-input">What can Kare help you do?</label>
+     <textarea id="copilot-input" rows="4" maxlength="600" placeholder="Drive from Newark, Delaware to Philadelphia, Pennsylvania at 40 km/h" spellcheck="true"></textarea>
+     <div class="pair"><button class="btn primary" id="copilot-plan">✧ Create preview</button><button class="btn ghost" id="copilot-clear">Clear</button><button class="btn ghost" id="copilot-mic" type="button" title="Optional browser speech dictation; it does not run commands automatically">🎙 Dictate</button></div>
+     <details class="copilot-import">
+      <summary>Use ChatGPT or Claude</summary>
+      <p class="subtle">Type a trip, location, or routine above. Copy the prompt into ChatGPT or Claude, then paste its JSON reply here.</p>
+      <button class="btn ghost" id="copilot-copy-prompt" type="button">Copy prompt</button>
+      <label class="field" id="copilot-prompt-copy-wrap" hidden>Prompt to copy
+       <textarea id="copilot-prompt-copy" rows="3" readonly></textarea>
+      </label>
+      <label class="field">Plan JSON
+       <textarea id="copilot-import-text" rows="4" maxlength="4000" spellcheck="false" placeholder='{"version":1,"action":"location","place":"Times Square, New York"}'></textarea>
+      </label>
+      <button class="btn primary" id="copilot-import" type="button">Preview imported plan</button>
+     </details>
+     <div class="copilot-hint" id="copilot-live" role="status" aria-live="polite">Ready. Hi, I’m Kare. Describe what you want, or choose an example.</div>
+     <div class="copilot-suggestions" id="copilot-suggestions">
+      <button class="copilot-chip" data-copilot-example="Take me to Times Square, New York">◎ Go somewhere</button>
+      <button class="copilot-chip" data-copilot-example="Drive from Newark, Delaware to Philadelphia, Pennsylvania">⌁ Plan a drive</button>
+      <button class="copilot-chip" data-copilot-example="Save this pin as My favorite place">☆ Save a place</button>
+      <button class="copilot-chip" data-copilot-example="Restore my real GPS">↻ Restore real GPS</button>
+      <button class="copilot-chip" data-copilot-example="Show my GPS connection status">⌁ Check status</button>
+      <button class="copilot-chip" data-copilot-example="Diagnose my Wi-Fi connection">◈ Wi-Fi Health</button>
+      <button class="copilot-chip" data-copilot-example="How do I connect my iPhone?">? Connect my phone</button>
+      <button class="copilot-chip" data-copilot-example="How does my free trial work?">◇ Membership help</button>
+      <button class="copilot-chip" data-copilot-example="Could you plan a drive from Newark, Delaware to Philadelphia via Wilmington?">⌁ Add a stop</button>
+      <button class="copilot-chip" data-copilot-example="How much does Kareless cost?">◇ Pricing questions</button>
+     </div>
+     <div id="copilot-preview" class="copilot-preview" hidden aria-live="polite">
+      <div class="copilot-preview-label">ACTION PREVIEW · NOT YET APPLIED</div>
+      <b id="copilot-summary"></b>
+      <p id="copilot-details"></p>
+     <label class="field minor" id="copilot-choice-wrap" hidden>Choose the matching destination<select id="copilot-choice"></select></label>
+      <p class="copilot-note" id="copilot-safety">Location changes are only requested after approval. Verify the position on your iPhone.</p>
+      <button id="copilot-apply" class="btn primary wide">Approve and apply</button>
+      <button id="copilot-cancel" class="btn ghost wide">Discard preview</button>
+     </div>
+     <small class="subtle">Common requests and help guides work offline. Expanded language uses the hosted AI service when configured and eligible; text requests are sent to its provider. No operator API key is shipped in the app. Voice dictation is optional and never applies commands automatically.</small>
+    </section>
+    <section class="pane on" id="pane-move">
+     <div class="section-top"><span>Choose a location</span><span class="tag">Precise GPS</span></div>
+     <p class="subtle">Click the map, search, or enter precise coordinates.</p>
+     <label class="field">Location name<input id="point-name" value="Selected location" placeholder="My location"></label>
+     <div class="two"><label class="field">Latitude<input id="lat" type="number" step="any" value="39.6837"></label><label class="field">Longitude<input id="lng" type="number" step="any" value="-75.7497"></label></div>
+     <div class="pair"><button class="btn primary" id="teleport">Set location</button><button class="btn ghost" id="fav-current" title="Save favorite">☆ Save</button><button class="btn ghost" id="copy-coordinates" title="Copy selected coordinates">Copy</button></div>
+     <div class="pair"><button class="btn ghost" id="copy-map-link">Copy Maps link</button><button class="btn ghost" id="convert-dms">Convert to DMS</button></div>
+     <p class="subtle" id="coordinate-tool-output" aria-live="polite" hidden></p>
+     <h4>Small adjustments</h4>
+     <div class="nudge-wrap"><div class="nudge-grid"><i></i><button class="nudge" data-bearing="0">↑</button><i></i><button class="nudge" data-bearing="270">←</button><button class="nudge" data-bearing="180">↓</button><button class="nudge" data-bearing="90">→</button></div>
+     <label class="field minor">Step size (metres)<input id="nudge-meters" type="number" min="1" max="1000" value="10"></label></div>
+     <p class="subtle">Location updates continue in the background while the app and phone connection remain active.</p>
+    </section>
+    <section class="pane" id="pane-route">
+     <div class="section-top"><span>Route planner</span><span class="tag" id="stop-count">0 STOPS</span></div>
+     <p class="subtle">Click the map to add stops. You can reorder them with ↑ and ↓. Up to 24 stops.</p>
+     <div id="stops" class="stop-list"><div class="empty">No stops yet</div></div>
+     <div class="pair"><button class="btn ghost" id="add-current">+ Add pin</button><button class="btn ghost" id="reverse">⇄ Reverse</button><button class="btn ghost" id="clear-stops">Clear</button></div>
+     <label class="field">Route type<select id="route-mode"><option value="drive">Driving · roads</option><option value="walk">Walking · paths</option><option value="bike">Cycling · paths</option><option value="direct">Direct · straight lines</option></select></label>
+     <div class="pair"><button id="plan-route" class="btn primary">Plan on map</button><button id="save-route" class="btn ghost">☆ Save</button></div>
+     <div id="route-metrics" class="metrics">Plan a route to see its distance and estimated time.</div>
+     <hr><div class="section-top"><span>Route playback</span><span class="tag green">EDIT ANYTIME</span></div>
+     <div class="preset-row" id="presets"><button data-speed="5">Walk</button><button data-speed="15">Cycle</button><button data-speed="40">City</button><button data-speed="90">Highway</button></div>
+     <label class="field">Speed <span id="speed-label">40 km/h</span><input type="range" id="speed-range" min="0.5" max="160" step="0.5" value="40"></label>
+     <label class="field">Speed behavior<select id="speed-mode"><option value="fixed">Fixed speed</option><option value="random">Random speed range · smooth changes</option></select></label>
+     <div class="two" id="speed-random"><label class="field minor">Min speed km/h<input id="speed-min" type="number" min="0.5" max="1000" step="0.5" value="10"></label><label class="field minor">Max speed km/h<input id="speed-max" type="number" min="0.5" max="1000" step="0.5" value="55"></label></div>
+     <div class="two"><label class="field minor">Exact speed km/h<input type="number" id="speed" min="0.5" max="1000" step="0.5" value="40"></label><label class="field minor">Playback<select id="loop"><option value="once">Once</option><option value="loop">Loop route</option><option value="pingpong">Back and forth</option></select></label></div>
+     <div class="section-top space"><span>Stops &amp; traffic</span></div>
+     <label class="field">Number of stops<select id="traffic-mode"><option value="off">Off</option><option value="fixed">Fixed number</option><option value="random">Random number</option></select></label>
+     <div id="traffic-fixed"><label class="field minor">Fixed red-light count<input id="traffic-count" type="number" min="0" max="120" value="4"></label></div>
+     <div class="two" id="traffic-random"><label class="field minor">Minimum count<input id="traffic-min-count" type="number" min="0" max="120" value="2"></label><label class="field minor">Maximum count<input id="traffic-max-count" type="number" min="0" max="120" value="8"></label></div>
+     <label class="field">Stop time<select id="duration-mode"><option value="fixed">Fixed seconds</option><option value="random">Random seconds</option></select></label>
+     <label class="field minor" id="duration-fixed">Seconds at red light<input id="duration-seconds" type="number" min="1" max="600" value="20"></label>
+     <div class="two" id="duration-random"><label class="field minor">Min seconds<input id="duration-min" type="number" min="1" max="600" value="8"></label><label class="field minor">Max seconds<input id="duration-max" type="number" min="1" max="600" value="45"></label></div>
+     <p class="subtle">Synthetic traffic signals, spaced across the remaining path. Edit count, duration or speed during playback.</p>
+     <label class="check"><input type="checkbox" id="restore-end"> Restore real GPS when route ends or is stopped</label>
+     <button class="btn primary wide" id="start-route">▶ Start route</button>
+     <div class="pair"><button class="btn ghost" id="pause-route">Ⅱ Pause</button><button class="btn ghost" id="manual-stop">● Red light now</button><button class="btn danger" id="stop-route">■ Stop</button></div>
+     <label class="field minor">Manual red-light duration (seconds)<input id="manual-seconds" type="number" min="1" max="600" value="20"></label>
+     <div class="live-stats" id="live-stats">Not playing.</div>
+     <hr><div class="section-top"><span>Import &amp; export</span></div>
+     <div class="pair"><label class="btn ghost file-btn">Import GPX<input id="gpx-file" type="file" accept=".gpx,application/gpx+xml" hidden></label><button class="btn ghost" id="export-gpx">Export GPX</button></div>
+    </section>
+    <section class="pane" id="pane-schedule">
+     <div class="section-top"><span>Scheduled actions</span><span class="tag green">LOCAL TIME</span></div>
+     <p class="subtle">Runs only while Kareless stays open. Your computer's current timezone is used.</p>
+     <label class="field">Schedule name<input id="job-name" placeholder="After work"></label>
+     <label class="field">Action<select id="job-action"><option value="set">Change to selected pin</option><option value="route">Start a saved route</option><option value="restore">Restore real GPS</option></select></label>
+     <label class="field" id="job-route-wrap">Saved route<select id="job-route"></select></label>
+     <label class="field">Repeat<select id="job-repeat"><option value="once">Once, at a date and time</option><option value="daily">Every day</option><option value="weekdays">Weekdays · Monday–Friday</option><option value="weekly">Every week</option></select></label>
+     <label class="field" id="job-once-wrap">Date and time<input id="job-when" type="datetime-local"></label>
+     <label class="field" id="job-clock-wrap">Local time (HH:MM)<input type="time" id="job-clock" value="09:00"></label>
+     <label class="field" id="job-weekday-wrap">Day of week<select id="job-weekday"><option value="0">Monday</option><option value="1">Tuesday</option><option value="2">Wednesday</option><option value="3">Thursday</option><option value="4">Friday</option><option value="5">Saturday</option><option value="6">Sunday</option></select></label>
+     <p class="subtle">Scheduled routes use your current route speed, traffic-light settings and loop mode when created.</p>
+     <button id="save-job" class="btn primary wide">+ Create schedule</button>
+     <h4>Upcoming & recurring</h4><div id="job-list" class="listing"></div>
+    </section>
+    <section class="pane" id="pane-library"><div class="section-top"><span>YOUR PLACES</span></div>
+     <label class="field">Bookmark search<input id="library-filter" placeholder="Search name or folder"></label>
+     <div id="fav-list" class="listing"></div>
+     <h4>Saved routes</h4><div id="route-list" class="listing"></div>
+     <h4>Recent locations</h4><div id="history-list" class="listing"></div>
+     <button id="clear-history" class="btn ghost wide">Clear history</button>
+    </section>
+    <section class="pane" id="pane-settings"><div class="section-top"><span>Preferences</span></div>
+     <label class="check"><input id="keep-awake" type="checkbox" checked> Prevent computer sleep while a location is active, during routes, and while schedules are enabled</label>
+     <label class="field">Connection mode<select id="transport"><option value="auto">Auto · use available connection</option><option value="usb">USB only · most stable</option><option value="wifi">Wi-Fi only · no cable required</option></select></label>
+     <div class="control-panel"><div class="section-top"><span>Connection performance</span><span class="tag">LIVE TUNING</span></div>
+     <label class="field">Performance profile<select id="rate-profile"><option value="balanced">Balanced · recommended</option><option value="economy">Economy · lower activity</option><option value="responsive">Responsive · fast</option><option value="custom">Custom configuration</option></select></label>
+     <label class="field">Update pacing<select id="rate-policy"><option value="adaptive">Adaptive · automatically slow on congestion</option><option value="fixed">Fixed interval · predictable, may overload slow links</option></select></label>
+     <label class="field">Wi-Fi reconnect behavior<select id="retry-mode"><option value="balanced">Balanced · recommended</option><option value="responsive">Responsive · retries sooner</option><option value="gentle">Gentle · fewer network retries</option></select></label>
+     <label class="field">Location updates / second<select id="update-hz"><option value="0.25">0.25 Hz · conserve resources</option><option value="0.5">0.5 Hz · relaxed</option><option value="1">1 Hz · recommended</option><option value="1.2">1.2 Hz · legacy balanced</option><option value="2">2 Hz · responsive</option><option value="3">3 Hz · faster</option><option value="4">4 Hz · fast</option><option value="5">5 Hz · high</option><option value="8">8 Hz · experimental</option><option value="10">10 Hz · experimental max</option></select></label>
+     <p class="subtle">Adaptive pacing slows down when the tunnel is congested. The requested rate is a ceiling, not a guarantee. Measured update rates reflect commands accepted by the service, not the GPS fix inside other apps.</p></div>
+     <label class="field">Safety: automatically restore GPS<select id="auto-restore"><option value="0">Disabled</option><option value="30">After 30 minutes</option><option value="60">After 1 hour</option><option value="120">After 2 hours</option><option value="240">After 4 hours</option><option value="720">After 12 hours</option><option value="1440">After 24 hours</option></select></label>
+     <button class="btn primary wide" id="save-settings">Save settings</button>
+     <h4>Membership &amp; license activation</h4>
+     <p class="subtle">Official Kareless builds check your verified account and current subscription with kurlus.app. Open Account &amp; Billing to copy a license key, then activate it here. Restore GPS and Quit remain available when a subscription expires or the service is unavailable.</p>
+     <div id="membership-status" class="metrics" role="status">Checking membership…</div>
+     <label class="field">Kareless license key<input id="membership-key" type="password" autocomplete="off" spellcheck="false" maxlength="80" placeholder="KRL-XXXXX-XXXXX-XXXXX-XXXXX"></label>
+     <div class="pair"><button id="membership-activate" class="btn primary">Activate license</button><button id="membership-refresh" class="btn ghost">Refresh membership</button><button id="membership-logout" class="btn danger">Remove local key</button></div>
+     <p class="subtle"><a href="https://kurlus.app/account" target="_blank" rel="noopener noreferrer">Open your Kareless account</a>. Keys are saved only in Windows Credential Manager or macOS Keychain. Removing a local key does not release its server device slot; manage device resets from your account.</p>
+     <div class="pair"><button id="membership-start" class="btn ghost">Connection instructions</button><button id="membership-poll" class="btn ghost" hidden>Finish legacy development sign-in</button></div>
+     <div id="membership-instructions" class="subtle" aria-live="polite"></div>
+     <h4>Kareless Cloud (optional)</h4>
+     <p class="subtle">Control your authorized desktop agent remotely. Cloud is opt-in; Apple pairing keys and GPS history stay local. Run your own API or connect a trusted hosted deployment.</p>
+     <label class="field">Cloud HTTPS URL<input id="cloud-url" placeholder="https://cloud.example.com" autocomplete="off"></label>
+     <label class="field">Single-use enrollment code<input id="cloud-code" placeholder="Paste from Cloud organization settings" autocomplete="off" type="password"></label>
+     <label class="field">Device name<input id="cloud-name" value="My Kareless desktop" maxlength="90"></label>
+     <div class="pair"><button class="btn ghost" id="cloud-connect">Enroll &amp; enable</button><button class="btn danger" id="cloud-disable">Disconnect</button></div>
+     <div id="cloud-health" class="metrics" aria-live="polite">Cloud control is disabled.</div>
+     <h4>Privacy & files</h4>
+     <p class="subtle">Favorites, route history and schedules are stored on your computer. Search terms and route waypoints use public mapping services. Cloud is disabled by default. If you enable Kareless Cloud, only agent status and authorized commands travel through the service. Apple pairing credentials remain on this PC.</p>
+     <div class="pair"><button id="backup" class="btn ghost">Export backup</button><label class="btn ghost file-btn">Import backup<input id="backup-file" type="file" accept=".json,application/json" hidden></label></div>
+     <h4>Connection doctor</h4>
+     <p class="subtle">Check installed device libraries, storage, and trusted wireless pairing without interrupting an active location session.</p>
+     <div class="pair"><button id="run-doctor" class="btn ghost">Run self-check</button><button id="export-doctor" class="btn ghost">Save report</button></div>
+     <div class="doctor-results" id="doctor-results" role="status">No self-check run yet.</div>
+     <h4>Connection recovery tools</h4>
+     <p class="subtle">Use these only when needed. Renew Link safely reconnects an active location session; Clear Wi-Fi Hint forgets a stale hotspot/network address without deleting trusted pairing credentials or a manual-IP profile.</p>
+     <div class="pair"><button class="btn ghost" id="renew-link">Renew active link</button><button class="btn ghost" id="forget-wifi-hint">Clear old Wi-Fi hint</button></div>
+     <div class="pair"><button class="btn ghost" id="engine-snapshot">Export engine debug snapshot</button><button class="btn ghost" id="copy-support">Copy support summary</button></div>
+     <small class="subtle" id="recovery-tool-feedback">These tools do not change your pairing or remove saved locations.</small>
+     <h4>Session reliability</h4>
+     <p class="subtle">No terminal window is needed after installation. Native desktop mode uses the operating system WebView when available. With the native desktop window, <b>minimize it to keep GPS active</b>; closing the window stops the engine and attempts GPS restoration. In browser fallback, use Quit below. The device must remain reachable and the computer powered on. The status indicator confirms developer-service commands, not independent GPS verification.</p>
+     <div class="pair"><button class="btn ghost" id="retry-link">Retry GPS connection</button><button class="btn danger" id="quit-app">Quit &amp; restore GPS</button></div>
+     <div class="subtle" id="uptime">Engine uptime: —</div>
+     <h4>Device setup</h4>
+     <ol class="help"><li>Install Apple's Windows desktop iTunes driver (macOS normally has device support).</li><li>Trust the computer via a USB data cable; enable Developer Mode on iPhone.</li><li>Click Scan → select device → Prepare → Teleport.</li><li>On iOS 27+, open Developer → Paired Macs and complete wireless host pairing; no cable is required. On older iOS versions you may need a trusted USB connection once.</li><li>On iOS 17+ the upstream library creates a secure developer tunnel. New iOS updates may require a newer library.</li></ol>
+     <p class="subtle warning">Device location may remain simulated after a crash or disconnected cable. Reconnect and press Restore GPS; verify real positioning afterward. This app is not affiliated with Apple or GhostMe.</p>
+     <h4>Secure desktop updates</h4>
+     <p class="subtle">Check for releases automatically when a publisher feed is configured. Every update requires a valid publisher signature and SHA-256 verification. Downloads and installation need your approval. Installation closes Kareless and preserves a backup for rollback. Restore real GPS first.</p>
+     <div class="pair"><button id="check-updates" class="btn ghost">Check for updates</button><button id="download-update" class="btn ghost" disabled>Download verified update</button><button id="install-update" class="btn" disabled>Install &amp; restart</button></div>
+     <div id="update-result" class="subtle" role="status">No update check performed.</div>
+     <div class="pair"><button id="show-log" class="btn ghost">Activity log</button><button id="session-report" class="btn ghost">Export session report</button></div>
+     <button id="wake-refresh" class="btn ghost wide">Refresh connected devices</button><div class="pair"><button id="engine-ping" class="btn ghost">Test local engine</button><span id="engine-state" class="subtle">Engine checking…</span></div>
+     <p class="subtle">Useful shortcuts: <kbd>Ctrl+K</kbd> Search · <kbd>Ctrl+Shift+K</kbd> Ask Kare · <kbd>Alt+M</kbd> Map style · <kbd>Alt+1…6</kbd> Sections · <kbd>Alt+Shift+R</kbd> Emergency restore confirmation.</p>
+     <details class="workspace-guide">
+      <summary>Location testing workflow</summary>
+      <div class="workspace-guide-art" aria-hidden="true"><i></i><i></i><i></i><span></span></div>
+      <ol>
+       <li>Choose a test location or build a route.</li>
+       <li>Review the action before applying it. Kare shows its plan before asking for approval.</li>
+       <li>Use Restore GPS when you finish testing.</li>
+      </ol>
+     </details>
+    </section>
+   </div>
+   <div class="rail-footer">kareless 2.22.0 &nbsp;·&nbsp; Kare assistant<br><span>Kare previews actions before changes. Member accounts and secure desktop sign-in are available when connected to the hosted Kareless service.</span></div>
+  </aside>
+  <main class="workspace">
+   <header class="topbar"><div class="trail"><span class="trail-brand">kareless</span><span> / </span><b id="tab-title">Location</b></div><div class="pills"><span id="demo-badge" class="tag amber" hidden>DEMO MODE</span><span id="link-badge" class="tag">GPS IDLE</span><span class="tag" id="awake-badge">Computer idle</span><span id="map-health" class="tag map-status">Map loading…</span><label for="tile-mode" class="map-style-label">MAP</label><select id="tile-mode" class="mini" aria-label="Map style"><option value="street">Street</option><option value="vector">Vector</option><option value="satellite">Satellite HD</option><option value="hybrid">Hybrid HD</option></select><button id="map-reload" class="mini" title="Reload map provider">↻</button></div></header>
+   <div class="map-frame"><div id="map"></div>
+    <div id="map-offline" class="map-offline" hidden>Map imagery unavailable. Coordinate entry, bookmarks and routes still work. Check your connection or choose Satellite.</div>
+    <div class="search"><span>⌕</span><input id="search-input" placeholder="Search addresses, cities, businesses, coordinates…" autocomplete="off"><button id="search-button">Search</button><div id="search-results" class="search-results" hidden></div></div>
+    <div class="map-hint" id="map-hint">Click the map to choose a location</div>
+    <div class="map-controls"><button id="zoom-home" title="Center selected point">◎</button><button id="copy-location" title="Copy selected coordinates">⧉</button><button id="map-add" title="Add selected point as route stop">＋</button></div>
+   </div>
+   <div class="engine-alert" id="engine-alert" hidden role="alert"><b>Local engine connection lost</b><span id="engine-alert-text">The desktop engine is not responding.</span><button class="btn ghost" id="engine-retry">Retry engine status</button></div>
+   <div class="operation-banner" id="operation-banner" hidden role="status"><span class="operation-pulse"></span><span id="operation-banner-text">Working…</span></div>
+   <footer class="status"><div class="status-led" id="status-led"></div><div class="status-copy"><b id="status-title">Idle · simulation inactive</b><small id="status-text">Connect your iPhone to begin</small><small id="health-text" class="health-text">No active simulation</small></div><button class="btn danger" id="restore">Restore real GPS</button><button class="btn ghost" id="retry-main">⟳ Retry</button><button class="btn ghost" id="log-toggle">Activity</button></footer>
+   <div class="log-drawer" id="log-drawer" hidden><div><b>DEVICE ACTIVITY</b><button id="close-log">✕</button></div><div id="log-lines"></div></div>
+  </main>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script defer src="https://unpkg.com/maplibre-gl@5.16.0/dist/maplibre-gl.js"></script>
+<script defer src="https://unpkg.com/@maplibre/maplibre-gl-leaflet@0.1.3/leaflet-maplibre-gl.js"></script>
+<script defer src="/app.js"></script></body></html>
