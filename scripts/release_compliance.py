@@ -139,13 +139,25 @@ def license_expression(value):
 
 
 def installed_notice_files(dist):
-    listed=list(dist.files or [])
+    name=canonicalize_name(dist.metadata.get('Name',''))
+    listed=[]
+    # A wheel can ship vendored distributions with their own dist-info and
+    # license files. Only the owning wheel's top-level metadata is in scope.
+    for item in dist.files or []:
+        if not item.parts:continue
+        if any(part.casefold().endswith('.dist-info') for part in item.parts):
+            safe_relative(str(item))
+        root=item.parts[0]
+        if not root.casefold().endswith('.dist-info'):continue
+        package, separator, version=root[:-len('.dist-info')].rpartition('-')
+        if separator and canonicalize_name(package)==name and version==dist.version:
+            listed.append(item)
     declared=dist.metadata.get_all('License-File') or []
     chosen={}
     for entry in declared:
         safe_relative(entry)
-        candidates=[p for p in listed if '.dist-info/' in str(p) and
-                    (str(p).endswith('.dist-info/licenses/'+entry) or str(p).endswith('/'+entry))]
+        relative=PurePosixPath(entry)
+        candidates=[p for p in listed if p.parts[1:] in (relative.parts,('licenses',*relative.parts))]
         if len(candidates)!=1:raise ComplianceError('Declared license file missing or ambiguous')
         chosen[str(candidates[0])]=candidates[0]
     # Legacy wheels may include notices without License-File headers. Copy the
