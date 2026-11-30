@@ -329,9 +329,12 @@ def stage(app, tag, *, root=ROOT, provenance_path=None, go_root=None, distributi
     source,source_files=source_zip(root)
     evidence['source/Kareless-desktop-source.zip']=source
     toolchains=[]
+    default_python_notice=Path(sysconfig.get_path('stdlib'))/'LICENSE.txt'
+    if not default_python_notice.is_file():
+        default_python_notice=Path(sys.base_prefix)/'LICENSE.txt'
     python_version=host_platform.python_version()
     for name,tool_version,path in (
-        ('python-runtime',python_version,Path(python_license) if python_license else Path(sysconfig.get_path('stdlib'))/'LICENSE.txt'),
+        ('python-runtime',python_version,Path(python_license) if python_license else default_python_notice),
         ('go-runtime',GO_VERSION,Path(go_root)/'LICENSE' if go_root else None),
     ):
         item={'name':name,'version':tool_version,'notices':[],'source':None}

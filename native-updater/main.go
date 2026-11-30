@@ -590,7 +590,7 @@ func apply(manifest, archive, install, platform string, waitPID int, restart boo
 	}
 	newApp := filepath.Join(stage, archiveRoot(platform))
 	if platform != "windows-x64" {
-		cmd := exec.Command("codesign", "--verify", "--deep", "--strict", newApp)
+		cmd := exec.Command(macSystemCommand("codesign"), "--verify", "--deep", "--strict", newApp)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("macOS code signature verification failed: %s", string(out))
 		}
@@ -608,7 +608,7 @@ func apply(manifest, archive, install, platform string, waitPID int, restart boo
 		if platform == "windows-x64" {
 			cmd = exec.Command(filepath.Join(install, "Kareless.exe"))
 		} else {
-			cmd = exec.Command("open", "-a", install)
+			cmd = exec.Command(macSystemCommand("open"), "-a", install)
 		}
 		if err := cmd.Start(); err != nil {
 			logLine("Restart failed: " + err.Error())
@@ -618,6 +618,15 @@ func apply(manifest, archive, install, platform string, waitPID int, restart boo
 	}
 	return nil
 }
+// Resolve OS tools from the macOS system directory. The Linux
+// integration harness supplies stand-ins for the simulated Mac bundle.
+func macSystemCommand(name string) string {
+	if runtime.GOOS == "darwin" {
+		return filepath.Join("/usr/bin", name)
+	}
+	return name
+}
+
 func main() {
 	manifest := flag.String("manifest", "", "Signed manifest path")
 	archive := flag.String("archive", "", "Verified release zip")
