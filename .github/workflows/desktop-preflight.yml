@@ -1,0 +1,28 @@
+name: Desktop source preflight
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out desktop source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify public source scope and signing templates
+        run: python3 scripts/check_public_desktop.py
+      - name: Compile Windows updater
+        env:
+          CGO_ENABLED: '0'
+          GO111MODULE: 'off'
+          GOOS: windows
+          GOARCH: amd64
+        run: go build -trimpath -o "$RUNNER_TEMP/KarelessUpdater.exe" ./native-updater
