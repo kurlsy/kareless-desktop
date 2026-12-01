@@ -15,6 +15,20 @@ contract, corresponding-source obligations, exact owner gates and verification
 commands. The desktop check runs on launch; a verified release still requires
 explicit download/install approval and the existing GPS restoration safeguards.
 
+## macOS source preview
+
+Install Python 3.12 or newer, then open Terminal in the extracted source folder and run:
+
+```sh
+sh START-MAC-PREVIEW.command
+```
+
+The first run creates a virtual environment in the source folder and installs
+`cryptography`. Kareless starts in Demo mode and opens locally in your browser.
+Use Settings → Quit & restore GPS to close it. The preview uses simulated
+locations and does not require a paired phone or an Apple Developer account.
+It is source code for local use and does not receive desktop installer updates.
+
 ## Linux source preview
 
 With Python 3.12 or newer and the `cryptography` package installed, run
