@@ -1,0 +1,29 @@
+name: Apple companion QA build
+on:
+  push:
+    branches: [qa/apple-location-check]
+permissions:
+  contents: read
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+      - run: bash companions/apple/build-for-qa.sh
+      - name: Archive unsigned iPad QA build
+        run: |
+          mkdir -p Payload
+          cp -R companions/apple/build/Build/Products/Debug-iphoneos/KarelessLocationCheck.app Payload/
+          /usr/bin/ditto -c -k --keepParent Payload KarelessLocationCheck-unsigned.ipa
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: KarelessLocationCheck-unsigned
+          path: KarelessLocationCheck-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7

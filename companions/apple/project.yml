@@ -1,0 +1,31 @@
+name: KarelessLocationCheck
+options:
+  deploymentTarget:
+    iOS: "16.0"
+targets:
+  KarelessLocationCheck:
+    platform: iOS
+    type: application
+    sources:
+      - path: LocationCheckApp.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.kurlus.locationcheck
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: Kareless Location Check
+        CFBundleShortVersionString: "0.1.0"
+        CFBundleVersion: "1"
+        NSLocationWhenInUseUsageDescription: Check locally for a fresh location after Kareless requests GPS restore.
+        UIBackgroundModes:
+          - location
+        UILaunchScreen: {}
+schemes:
+  KarelessLocationCheck:
+    build:
+      targets:
+        KarelessLocationCheck: all
