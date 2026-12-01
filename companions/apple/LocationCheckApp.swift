@@ -1,8 +1,12 @@
 import CoreLocation
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 @main
 struct LocationCheckApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @StateObject private var check = LocationCheck()
     @State private var backgroundCheck = false
     @State private var delaySeconds = 60
@@ -25,6 +29,9 @@ struct LocationCheckApp: App {
                 Button("Stop checking") { check.stop() }
             }
             .padding()
+            .onChange(of: scenePhase) { phase in
+                if phase == .active { check.checkDeadline() }
+            }
         }
     }
 }
@@ -35,6 +42,10 @@ final class LocationCheck: NSObject, ObservableObject, CLLocationManagerDelegate
     private var startedAt: Date?
     private var timeout: Timer?
     private var expiresAt: Date?
+    private var requiresBackgroundReading = false
+    #if os(iOS)
+    private var endBackgroundActivity: (() -> Void)?
+    #endif
 
     override init() {
         super.init()
@@ -51,18 +62,34 @@ final class LocationCheck: NSObject, ObservableObject, CLLocationManagerDelegate
                 status = "This build needs the Background Modes → Location updates capability."
                 return
             }
+            guard UIApplication.shared.applicationState == .active else {
+                status = "Open the companion before arming a locked check."
+                return
+            }
+            if #available(iOS 17.0, *) {
+                let activity = CLBackgroundActivitySession()
+                endBackgroundActivity = { activity.invalidate() }
+            }
             manager.allowsBackgroundLocationUpdates = true
             manager.showsBackgroundLocationIndicator = true
             manager.pausesLocationUpdatesAutomatically = false
         }
         #endif
+        requiresBackgroundReading = background
         startedAt = Date().addingTimeInterval(delay)
         expiresAt = startedAt?.addingTimeInterval(45)
         status = "Waiting for a fresh location reading…"
         timeout = Timer.scheduledTimer(withTimeInterval: delay + 45, repeats: false) { [weak self] _ in
-            self?.finish("No qualifying reading within 45 seconds. Restore is unverified.")
+            self?.checkDeadline()
         }
         locationManagerDidChangeAuthorization(manager)
+    }
+
+    func checkDeadline() {
+        guard let expiresAt, Date() >= expiresAt else { return }
+        finish(requiresBackgroundReading
+               ? "No qualifying background reading was recorded. Locked restore is unverified."
+               : "No qualifying reading within 45 seconds. Restore is unverified.")
     }
 
     func stop() {
@@ -70,8 +97,11 @@ final class LocationCheck: NSObject, ObservableObject, CLLocationManagerDelegate
         timeout = nil
         startedAt = nil
         expiresAt = nil
+        requiresBackgroundReading = false
         manager.stopUpdatingLocation()
         #if os(iOS)
+        endBackgroundActivity?()
+        endBackgroundActivity = nil
         if manager.allowsBackgroundLocationUpdates {
             manager.allowsBackgroundLocationUpdates = false
             manager.showsBackgroundLocationIndicator = false
@@ -93,10 +123,15 @@ final class LocationCheck: NSObject, ObservableObject, CLLocationManagerDelegate
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         guard let startedAt, let expiresAt else { return }
         let now = Date()
-        if now > expiresAt {
-            finish("The check expired. Restore is unverified.")
+        if now >= expiresAt {
+            checkDeadline()
             return
         }
+        #if os(iOS)
+        if requiresBackgroundReading && UIApplication.shared.applicationState != .background {
+            return
+        }
+        #endif
         for reading in locations.reversed() {
             let age = now.timeIntervalSince(reading.timestamp)
             guard reading.timestamp >= startedAt, (0...10).contains(age),
@@ -110,7 +145,9 @@ final class LocationCheck: NSObject, ObservableObject, CLLocationManagerDelegate
             } else if source.isProducedByAccessory {
                 status = "Fresh reading came from an accessory. Waiting for a device reading…"
             } else {
-                finish("Fresh device reading is not marked as simulated. Confirm the real area in Maps.")
+                finish(requiresBackgroundReading
+                       ? "Fresh device reading received in the background. It is not marked as simulated. Confirm the real area in Maps."
+                       : "Fresh device reading is not marked as simulated. Confirm the real area in Maps.")
                 return
             }
         }
