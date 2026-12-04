@@ -1,0 +1,102 @@
+name: Common-source Mac release build
+on:
+  push:
+    branches: [qa/direct-mac-20261204]
+    paths: ['.github/workflows/common-source-mac-qa.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'kurlsy/kareless-desktop'
+    runs-on: macos-15
+    timeout-minutes: 40
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the exact source used by the tested Windows build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/469535896" --jq .draft)" == true ]]
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/833481729" > common.zip
+          echo '1223bb4e023584618f5c1e26abb093e7804102647c143f1abd222600e96a2a6d  common.zip' | shasum -a 256 -c
+          mkdir current
+          cd current
+          unzip -q ../common.zip
+          echo '0b1a4b3c77097864369e110973a14a92d68cde87289e7ff82faa7e2710e9fad6  customer-snapshot.zip' | shasum -a 256 -c
+          unzip -q customer-snapshot.zip
+      - name: Verify the native build environment against the reviewed inputs
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/current"
+          python3.12 - <<'PY'
+          import json,sys,subprocess,os
+          from pathlib import Path
+          from importlib.metadata import version
+          src=Path("docs/release-evidence/mac-qa")
+          direct=json.loads((src/"direct-native-inputs.json").read_bytes())
+          reviewed={x["version"] for x in direct if x["component"]=="python-runtime"}
+          expected=next(iter(reviewed))
+          files={f["name"]:f["version"] for f in json.loads((src/"provenance.json").read_bytes())["nativeComponents"]}
+          formulae={"libb2":"homebrew-libb2","openssl@3":"homebrew-openssl","gettext":"homebrew-gettext","readline":"homebrew-readline"}
+          binaries=[sys.executable,*map(str,Path(os.environ["RUNNER_TOOL_CACHE"]).glob(f"Python/{expected}/arm64/bin/python3.12"))]
+          versions={p:subprocess.check_output([p,"-c","import platform;print(platform.python_version())"],text=True).strip() for p in binaries}
+          result={"pythonReviewed":expected,"pythonInstalled":sorted(set(versions.values())),"nativeLibraries":{},"commonSourceSha256":"0b1a4b3c77097864369e110973a14a92d68cde87289e7ff82faa7e2710e9fad6"}
+          binary=next((p for p,v in versions.items() if v==expected),None)
+          ready=bool(binary)
+          for formula,component in formulae.items():
+              prefix=Path(subprocess.check_output(["brew","--prefix",formula],text=True).strip())
+              path=prefix/"sbom.spdx.json"
+              pkgs=json.loads(path.read_bytes()).get("packages",[]) if path.is_file() else []
+              observed=sorted({p.get("versionInfo","") for p in pkgs if p.get("name")==formula})
+              result["nativeLibraries"][formula]={"reviewed":files[component],"installed":observed}
+              ready=ready and files[component] in observed
+          result["matchesReviewedToolchain"]=ready
+          Path("../common-mac-build-environment.json").write_text(json.dumps(result,indent=2)+"\n")
+          print(json.dumps(result))
+          if not ready:raise SystemExit("The runner differs from the reviewed release inputs")
+          Path("../reviewed-python").write_text(binary)
+          PY
+      - name: Preserve the build comparison in the private draft
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          if test -f common-mac-build-environment.json; then
+            gh release upload direct-mac-qa-20261204 common-mac-build-environment.json --repo "$GITHUB_REPOSITORY"
+          fi
+      - name: Rebuild and verify the application from the shared source
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/current"
+          "$(cat ../reviewed-python)" -m venv .venv
+          source .venv/bin/activate
+          python -m pip install --report mac-pip-inputs.json 'pymobiledevice3==11.49.5' 'keyring==25.7.0' 'cryptography==50.0.2' 'PyInstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10' 'pillow==13.0.0' 'pywebview==6.2.1' 'xmltodict==1.0.4'
+          for formula in libb2 openssl@3 gettext readline; do
+            prefix="$(cd "$(brew --prefix "$formula")" && pwd -P)"
+            dest="mac-homebrew-receipts/$formula"
+            mkdir -p "$dest"
+            cp "$prefix/INSTALL_RECEIPT.json" "$prefix/sbom.spdx.json" "$dest/"
+            find "$prefix" -maxdepth 1 -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cp {} "$dest/" \;
+          done
+          python -m scripts.prepare_mac_qa_evidence build/mac-reviewed-source
+          KARELESS_BUILD_PROVENANCE=build/mac-reviewed-source/provenance.json bash scripts/build_macos_app.sh
+          dist/Kareless.app/Contents/MacOS/Kareless --self-check
+          dist/Kareless.app/Contents/Resources/KarelessDeviceCLI/KarelessDeviceCLI crash --help
+          python -m scripts.publish_update bundle --platform macos-arm64 --version 2.22.0 --input dist/Kareless.app --out "$RUNNER_TEMP/common-mac-2.22.0.zip"
+          python -c 'from pathlib import Path; import os; from scripts.release_compliance import verify_archive; print(verify_archive(Path(os.environ["RUNNER_TEMP"])/"common-mac-2.22.0.zip","macos-arm64","2.22.0"))'
+      - name: Save a verified rebuild for native testing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP"
+          gh release upload direct-mac-qa-20261204 common-mac-2.22.0.zip --repo "$GITHUB_REPOSITORY"
