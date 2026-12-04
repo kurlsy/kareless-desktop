@@ -27,6 +27,35 @@ jobs:
           unzip -q ../common.zip
           echo '0b1a4b3c77097864369e110973a14a92d68cde87289e7ff82faa7e2710e9fad6  customer-snapshot.zip' | shasum -a 256 -c
           unzip -q customer-snapshot.zip
+      - name: Provision the reviewed runtime from its hash-pinned source
+        shell: bash
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/current"
+          [[ "$(brew info --json=v2 libb2 | jq -r '.formulae[0].versions.stable')" == 0.98.1 ]]
+          brew install libb2
+          dir="$RUNNER_TEMP/cpython-input"
+          mkdir "$dir"; cd "$dir"
+          curl --fail --silent --show-error --proto '=https' -o Python-3.12.7.tar.xz https://www.python.org/ftp/python/3.12.7/Python-3.12.7.tar.xz
+          echo '24887b92e2afd4a2ac602419ad4b596372f67ac9b077190f459aba390faf5550  Python-3.12.7.tar.xz' | shasum -a 256 -c
+          tar xf Python-3.12.7.tar.xz
+          cd Python-3.12.7
+          dest="$RUNNER_TEMP/reviewed-python-prefix"
+          openssl="$(brew --prefix openssl@3)"
+          readline="$(brew --prefix readline)"
+          b2="$(brew --prefix libb2)"
+          intl="$(brew --prefix gettext)"
+          export CPPFLAGS="-I$b2/include -I$readline/include -I$intl/include"
+          export LDFLAGS="-L$b2/lib -L$readline/lib -L$intl/lib"
+          export PKG_CONFIG_PATH="$b2/lib/pkgconfig:$readline/lib/pkgconfig:$openssl/lib/pkgconfig:$intl/lib/pkgconfig"
+          ./configure --prefix="$dest" --enable-shared --with-openssl="$openssl" --with-openssl-rpath=auto > "$dir/configure.log" 2>&1 || { tail -25 "$dir/configure.log"; exit 1; }
+          make -j"$(sysctl -n hw.ncpu)" > "$dir/build.log" 2>&1 || { tail -35 "$dir/build.log"; exit 1; }
+          make install > "$dir/install.log" 2>&1 || { tail -25 "$dir/install.log"; exit 1; }
+          "$dest/bin/python3.12" -c 'import _ssl,hashlib,readline; assert hashlib.blake2b(b"Kareless").digest()'
+          echo "$dest/bin" >> "$GITHUB_PATH"
       - name: Verify the native build environment against the reviewed inputs
         shell: bash
         env:
@@ -57,7 +86,7 @@ jobs:
               result["nativeLibraries"][formula]={"reviewed":files[component],"installed":observed}
               ready=ready and files[component] in observed
           result["matchesReviewedToolchain"]=ready
-          Path("../common-mac-build-environment.json").write_text(json.dumps(result,indent=2)+"\n")
+          Path("../common-mac-pinned-environment.json").write_text(json.dumps(result,indent=2)+"\n")
           print(json.dumps(result))
           if not ready:raise SystemExit("The runner differs from the reviewed release inputs")
           Path("../reviewed-python").write_text(binary)
@@ -68,8 +97,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP"
-          if test -f common-mac-build-environment.json; then
-            gh release upload direct-mac-qa-20261204 common-mac-build-environment.json --repo "$GITHUB_REPOSITORY"
+          if test -f common-mac-pinned-environment.json; then
+            gh release upload direct-mac-qa-20261204 common-mac-pinned-environment.json --repo "$GITHUB_REPOSITORY"
           fi
       - name: Rebuild and verify the application from the shared source
         shell: bash
