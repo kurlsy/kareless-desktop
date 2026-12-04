@@ -1,0 +1,78 @@
+name: Direct Apple Silicon installer
+on:
+  push:
+    branches: [qa/direct-mac-20261204]
+    paths: ['.github/workflows/direct-mac-release-qa.yml']
+permissions:
+  contents: read
+jobs:
+  direct-install:
+    if: github.repository == 'kurlsy/kareless-desktop'
+    runs-on: macos-15
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch pinned inputs from the unpublished release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ "$(uname -m)" == arm64 ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/469535896" --jq .draft)" == true ]]
+          for pair in 833366078:inputs.zip 833366276:original.dmg; do
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/${pair%%:*}" > "${pair#*:}"
+          done
+          echo 'ebc2d318cea938520ac228665217cdfa9493ff26046c6068810a8f99607df2f1  original.dmg' | shasum -a 256 -c
+          echo 'b6cda0305a327ef2ec4f7aefaa28412452e4620b0085185395ffa06b3dcc4ad8  inputs.zip' | shasum -a 256 -c
+      - name: Build the disk image and install from its mounted contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir -p original corrected image testhome/data
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/original" original.dmg
+          codesign --verify --deep --strict original/Kareless.app
+          ditto original/Kareless.app image/Kareless.app
+          hdiutil detach "$PWD/original"
+          unzip -p inputs.zip 'Install Kareless.command' > 'image/Install Kareless.command'
+          echo 'e4ec7d877cd1c001d266b57a7ffb56ef4cd73ceb3d3f9bd6c6f6017e9640ab85  image/Install Kareless.command' | shasum -a 256 -c
+          chmod 755 'image/Install Kareless.command'
+          output=Kareless-2.22.0-macos-arm64-Direct.dmg
+          hdiutil create -quiet -fs HFS+ -format UDZO -imagekey zlib-level=9 -volname Kareless -srcfolder image "$output"
+          hdiutil verify "$output"
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/corrected" "$output"
+          export HOME="$PWD/testhome" KARELESS_DATA_DIR="$PWD/testhome/data"
+          "$PWD/corrected/Install Kareless.command" --install-only
+          app="$HOME/Applications/Kareless.app"
+          inode=$(stat -f %i "$app")
+          "$PWD/corrected/Install Kareless.command" --install-only
+          [[ "$(stat -f %i "$app")" == "$inode" ]]
+          hdiutil detach "$PWD/corrected"
+          codesign --verify --deep --strict "$app"
+          for binary in "$app/Contents/MacOS/Kareless" "$app/Contents/MacOS/KarelessUpdater" "$app/Contents/Resources/KarelessDeviceCLI/KarelessDeviceCLI"; do
+            lipo -verify_arch arm64 "$binary"
+          done
+          "$app/Contents/MacOS/Kareless" --self-check
+          "$app/Contents/Resources/KarelessDeviceCLI/KarelessDeviceCLI" crash --help > /dev/null
+          report="$KARELESS_DATA_DIR/logs/install-check.json"
+          [[ "$(plutil -extract version raw -o - "$report")" == "2.22.0" ]]
+          [[ "$(plutil -extract packaged raw -o - "$report")" == true ]]
+          unzip -p inputs.zip private-staging-feed.json > staging.json
+          if "$app/Contents/MacOS/KarelessUpdater" -verify-only -platform macos-arm64 -manifest staging.json -archive unused > reject.log 2>&1; then exit 1; fi
+          grep -F 'publisher signature verification failed' reject.log
+          sha=$(shasum -a 256 "$output" | cut -d ' ' -f1)
+          bytes=$(stat -f %z "$output")
+          jq -n --arg sha "$sha" --arg run "$GITHUB_RUN_ID" --argjson bytes "$bytes" '{platform:"macos-arm64",version:"2.22.0",run:$run,sha256:$sha,bytes:$bytes,installedFromDmg:true,secondInstallPreserved:true,verifiedAfterDetach:true,packagedSelfCheck:true,deviceCli:true,rejectedStagingSignature:true}' > direct-mac-install-result.json
+          cat direct-mac-install-result.json
+      - name: Save tested disk image in the existing draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/469535896" --jq .draft)" == true ]]
+          gh release upload direct-mac-qa-20261204 Kareless-2.22.0-macos-arm64-Direct.dmg direct-mac-install-result.json --repo "$GITHUB_REPOSITORY"
