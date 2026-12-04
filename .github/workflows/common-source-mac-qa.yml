@@ -86,7 +86,7 @@ jobs:
               result["nativeLibraries"][formula]={"reviewed":files[component],"installed":observed}
               ready=ready and files[component] in observed
           result["matchesReviewedToolchain"]=ready
-          Path("../common-mac-wheel-environment.json").write_text(json.dumps(result,indent=2)+"\n")
+          Path("../common-mac-go-environment.json").write_text(json.dumps(result,indent=2)+"\n")
           print(json.dumps(result))
           if not ready:raise SystemExit("The runner differs from the reviewed release inputs")
           Path("../reviewed-python").write_text(binary)
@@ -97,8 +97,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP"
-          if test -f common-mac-wheel-environment.json; then
-            gh release upload direct-mac-qa-20261204 common-mac-wheel-environment.json --repo "$GITHUB_REPOSITORY"
+          if test -f common-mac-go-environment.json; then
+            gh release upload direct-mac-qa-20261204 common-mac-go-environment.json --repo "$GITHUB_REPOSITORY"
           fi
       - name: Rebuild and verify the application from the shared source
         shell: bash
@@ -139,6 +139,11 @@ jobs:
             cp "$prefix/INSTALL_RECEIPT.json" "$prefix/sbom.spdx.json" "$dest/"
             find "$prefix" -maxdepth 1 -type f \( -iname 'license*' -o -iname 'copying*' -o -iname 'notice*' \) -exec cp {} "$dest/" \;
           done
+          mkdir -p "$RUNNER_TEMP/go-tools"
+          curl --proto '=https' --fail --silent --show-error -o "$RUNNER_TEMP/go-tools/archive" https://dl.google.com/go/go1.27.4.darwin-arm64.tar.gz
+          (cd "$RUNNER_TEMP/go-tools" && echo '91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4  archive' | shasum -a 256 -c && tar xzf archive)
+          export PATH="$RUNNER_TEMP/go-tools/go/bin:$PATH"
+          go version
           python -m scripts.prepare_mac_qa_evidence build/mac-reviewed-source
           KARELESS_BUILD_PROVENANCE=build/mac-reviewed-source/provenance.json bash scripts/build_macos_app.sh
           dist/Kareless.app/Contents/MacOS/Kareless --self-check
