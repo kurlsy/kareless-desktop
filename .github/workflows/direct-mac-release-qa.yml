@@ -53,12 +53,14 @@ jobs:
           hdiutil detach "$PWD/corrected"
           codesign --verify --deep --strict "$app"
           for binary in "$app/Contents/MacOS/Kareless" "$app/Contents/MacOS/KarelessUpdater" "$app/Contents/Resources/KarelessDeviceCLI/KarelessDeviceCLI"; do
-            lipo -verify_arch arm64 "$binary"
+            lipo "$binary" -verify_arch arm64
           done
           "$app/Contents/MacOS/Kareless" --self-check
           "$app/Contents/Resources/KarelessDeviceCLI/KarelessDeviceCLI" crash --help > /dev/null
           report="$KARELESS_DATA_DIR/logs/install-check.json"
           [[ "$(plutil -extract version raw -o - "$report")" == "2.22.0" ]]
+          [[ "$(plutil -extract ok raw -o - "$report")" == true ]]
+          [[ "$(plutil -extract errors json -o - "$report" | tr -d '[:space:]')" == '[]' ]]
           [[ "$(plutil -extract packaged raw -o - "$report")" == true ]]
           unzip -p inputs.zip private-staging-feed.json > staging.json
           if "$app/Contents/MacOS/KarelessUpdater" -verify-only -platform macos-arm64 -manifest staging.json -archive unused > reject.log 2>&1; then exit 1; fi
