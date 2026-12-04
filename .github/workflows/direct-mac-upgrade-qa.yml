@@ -58,7 +58,8 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/image"
           "$HOME/Applications/Kareless.app/Contents/MacOS/Kareless" --self-check
           jq -e '.ok == true and .packaged == true and .version == "2.21.0"' "$HOME/.kareless/logs/install-check.json"
-      - name: Apply the publisher-signed full update and relaunch
+      - name: Verify the signed update and prepare isolated test storage
+        timeout-minutes: 4
         shell: bash
         run: |
           set -euo pipefail
@@ -67,16 +68,35 @@ jobs:
           app="$HOME/Applications/Kareless.app"
           cp "$app/Contents/MacOS/KarelessUpdater" "$PWD/updater"
           ./updater -verify-only -platform macos-arm64 -manifest manifest.json -archive update.zip
+          echo 'Customer updater verified the signed update archive.'
           printf '%s' "$GITHUB_RUN_ID" > "$KARELESS_DATA_DIR/qa-persistence"
           service="kareless-qa-$GITHUB_RUN_ID"
-          security add-generic-password -a qa -s "$service" -w "test-$GITHUB_RUN_ID"
-          trap 'security delete-generic-password -a qa -s "$service" >/dev/null 2>&1 || true' EXIT
+          vault="$RUNNER_TEMP/kareless-test.keychain-db"
+          pass=$(uuidgen)
+          security create-keychain -p "$pass" "$vault"
+          security set-keychain-settings -u -t 1200 "$vault"
+          security unlock-keychain -p "$pass" "$vault"
+          security list-keychains -d user -s "$vault"
+          security default-keychain -d user -s "$vault"
+          security add-generic-password -a qa -s "$service" -w "test-$GITHUB_RUN_ID" -T /usr/bin/security "$vault"
+          echo 'Disposable test Keychain is ready.'
+      - name: Install the signed archive, confirm backup and relaunch
+        timeout-minutes: 7
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          export HOME="$PWD/profile" KARELESS_DATA_DIR="$PWD/profile/.kareless"
+          app="$HOME/Applications/Kareless.app"
+          vault="$RUNNER_TEMP/kareless-test.keychain-db"
+          service="kareless-qa-$GITHUB_RUN_ID"
           "$app/Contents/MacOS/Kareless" --self-check &
           engine=$!
           ./updater -platform macos-arm64 -manifest manifest.json -archive update.zip -install "$app" -wait-pid "$engine"
           wait "$engine"
+          echo 'The native updater finished replacing and checking the installed app.'
           [[ "$(cat "$KARELESS_DATA_DIR/qa-persistence")" == "$GITHUB_RUN_ID" ]]
-          [[ "$(security find-generic-password -a qa -s "$service" -w)" == "test-$GITHUB_RUN_ID" ]]
+          [[ "$(security find-generic-password -a qa -s "$service" -w "$vault")" == "test-$GITHUB_RUN_ID" ]]
           backups=("$app".backup-2.21.0-*)
           [[ ${#backups[@]} == 1 && -d "${backups[0]}" ]]
           [[ "$(plutil -extract version raw -o - "${backups[0]}/Contents/Resources/release.json")" == '2.21.0' ]]
