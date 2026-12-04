@@ -92,7 +92,7 @@ jobs:
           service="kareless-qa-$GITHUB_RUN_ID"
           "$app/Contents/MacOS/Kareless" --self-check &
           engine=$!
-          ./updater -platform macos-arm64 -manifest manifest.json -archive update.zip -install "$app" -wait-pid "$engine"
+          ./updater -platform macos-arm64 -manifest manifest.json -archive update.zip -install "$app" -wait-pid "$engine" -restart
           wait "$engine"
           echo 'The native updater finished replacing and checking the installed app.'
           [[ "$(cat "$KARELESS_DATA_DIR/qa-persistence")" == "$GITHUB_RUN_ID" ]]
@@ -105,11 +105,55 @@ jobs:
           "$app/Contents/MacOS/Kareless" --self-check
           jq -e '.ok == true and .packaged == true and .version == "2.22.0" and .errors == []' "$KARELESS_DATA_DIR/logs/install-check.json"
           "$app/Contents/Resources/KarelessDeviceCLI/KarelessDeviceCLI" crash --help >/dev/null
+          python3 - <<'PY'
+          import json, os, subprocess, time, urllib.request
+          from pathlib import Path
+          expected=Path(os.environ["HOME"])/"Applications/Kareless.app/Contents/MacOS/Kareless"
+          deadline=time.monotonic()+75
+          pid=None
+          while time.monotonic()<deadline and pid is None:
+              for port in [*range(38923,38929),*range(39061,39067)]:
+                  try:
+                      base=f"http://127.0.0.1:{port}"
+                      with urllib.request.urlopen(base+"/api/health",timeout=1) as f: health=json.load(f)
+                      if health.get("app")!="kareless" or health.get("version")!="2.22.0": continue
+                      with urllib.request.urlopen(base,timeout=2) as f: html=f.read(1_000_000)
+                      if b'license-locked' not in html or b'Unlock Kareless' not in html: continue
+                      owners=subprocess.check_output(["/usr/sbin/lsof","-nP","-t",f"-iTCP:{port}","-sTCP:LISTEN"],text=True).splitlines()
+                      for process in owners:
+                          exe=subprocess.check_output(["/bin/ps","-p",process,"-o","comm="],text=True).strip()
+                          if Path(exe).resolve()==expected.resolve(): pid=int(process); break
+                  except (OSError,ValueError,subprocess.CalledProcessError): continue
+                  if pid: break
+              if not pid: time.sleep(.4)
+          if not pid: raise RuntimeError("Relaunched installed application did not serve its license gate")
+          Path(os.environ['RUNNER_TEMP'],'restarted.pid').write_text(str(pid))
+          print("Automatic restart opened the verified customer executable and served the license gate")
+          PY
+          swift - "$(<restarted.pid)" <<'SWIFT'
+          import Cocoa
+          import CoreGraphics
+          let pid = Int(CommandLine.arguments[1])!
+          let end = Date().addingTimeInterval(20)
+          var appeared = false
+          repeat {
+            let wins = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements],kCGNullWindowID) as? [[String: Any]] ?? []
+            appeared = wins.contains { w in
+              guard w[kCGWindowOwnerPID as String] as? Int == pid, w[kCGWindowLayer as String] as? Int == 0,
+                    let bounds = w[kCGWindowBounds as String] as? [String:Double] else { return false }
+              return (bounds["Width"] ?? 0) > 120 && (bounds["Height"] ?? 0) > 80
+            }
+            if !appeared { Thread.sleep(forTimeInterval: 0.4) }
+          } while !appeared && Date() < end
+          guard appeared else { fatalError("The updated app did not present a native window") }
+          guard let app = NSRunningApplication(processIdentifier: pid_t(pid)), app.terminate() else { fatalError("Unable to close the test window") }
+          print("Observed the updated app's native window and requested a normal quit")
+          SWIFT
           grep -Fq 'Update succeeded to v2.22.0;' "$HOME/.kareless/logs/updater.log"
           if ./updater -platform macos-arm64 -manifest manifest.json -archive update.zip -install "$app" -wait-pid 2147483646 > replay.log 2>&1; then exit 1; fi
           grep -Fq 'update version must exceed installed version' replay.log
-          jq -n --arg run "$GITHUB_RUN_ID" '{run:$run,from:"2.21.0",to:"2.22.0",platform:"macos-arm64",baseline:"historical GUI built with current publisher pin and customer native helper",transport:"unpublished draft",manifestSha256:"0c58683ca451a1f648064ededdd8fe915428b5dacaa922080f14a3d581e21c66",archiveSha256:"556db73345c166d681c71c60b3b2e1ddcd4b401a33372874b3bf0c8d7d0ab79f",signatureVerified:true,backupVerified:true,updatedAppRelaunched:true,selfCheckPassed:true,deviceCliPassed:true,qaSettingsAndKeychainItemPreserved:true,equalVersionRejected:true}' > direct-mac-upgrade-result.json
-          cat direct-mac-upgrade-result.json
+          jq -n --arg run "$GITHUB_RUN_ID" '{run:$run,from:"2.21.0",to:"2.22.0",platform:"macos-arm64",baseline:"historical GUI built with current publisher pin and customer native helper",transport:"unpublished draft",manifestSha256:"0c58683ca451a1f648064ededdd8fe915428b5dacaa922080f14a3d581e21c66",archiveSha256:"556db73345c166d681c71c60b3b2e1ddcd4b401a33372874b3bf0c8d7d0ab79f",signatureVerified:true,backupVerified:true,updatedAppRelaunched:true,automaticRestart:true,nativeWindowObserved:true,firstRunLicenseGate:true,selfCheckPassed:true,deviceCliPassed:true,qaSettingsAndKeychainItemPreserved:true,equalVersionRejected:true}' > direct-mac-automatic-restart.json
+          cat direct-mac-automatic-restart.json
       - name: Save the upgrade receipt in the unpublished release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,4 +162,4 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP"
           [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/469535896" --jq .draft)" == true ]]
-          gh release upload direct-mac-qa-20261204 direct-mac-upgrade-result.json --repo "$GITHUB_REPOSITORY"
+          gh release upload direct-mac-qa-20261204 direct-mac-automatic-restart.json --repo "$GITHUB_REPOSITORY"
