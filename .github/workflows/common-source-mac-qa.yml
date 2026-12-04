@@ -86,7 +86,7 @@ jobs:
               result["nativeLibraries"][formula]={"reviewed":files[component],"installed":observed}
               ready=ready and files[component] in observed
           result["matchesReviewedToolchain"]=ready
-          Path("../common-mac-locked-environment.json").write_text(json.dumps(result,indent=2)+"\n")
+          Path("../common-mac-wheel-environment.json").write_text(json.dumps(result,indent=2)+"\n")
           print(json.dumps(result))
           if not ready:raise SystemExit("The runner differs from the reviewed release inputs")
           Path("../reviewed-python").write_text(binary)
@@ -97,8 +97,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP"
-          if test -f common-mac-locked-environment.json; then
-            gh release upload direct-mac-qa-20261204 common-mac-locked-environment.json --repo "$GITHUB_REPOSITORY"
+          if test -f common-mac-wheel-environment.json; then
+            gh release upload direct-mac-qa-20261204 common-mac-wheel-environment.json --repo "$GITHUB_REPOSITORY"
           fi
       - name: Rebuild and verify the application from the shared source
         shell: bash
@@ -115,13 +115,23 @@ jobs:
           src=Path("docs/release-evidence/mac-qa")
           entries=json.loads((src/"direct-native-inputs.json").read_text())
           pins={x["component"]:x["version"] for x in entries if x["component"]!="python-runtime"}
-          for pin in ["keyring","pywebview","pymobiledevice3","pillow","pyinstaller","pyinstaller-hooks-contrib","cryptography","packaging","xmltodict","wcwidth","python-dateutil"]:
-              for row in json.loads((src/"source-inputs.json").read_text()):
-                  if row["name"]==pin: pins[pin]=row["version"]
+          import urllib.request
+          sources=json.loads((src/"source-inputs.json").read_text())
+          checks={(x["component"],x["version"],x["wheelSha256"]) for x in entries if x["component"]!="python-runtime"}
+          wheel_urls=[]
+          for name,ver,sha in sorted(checks):
+              with urllib.request.urlopen("https://pypi.org/pypi/"+name+"/"+ver+"/json",timeout=30) as response:
+                  candidates=json.load(response)["urls"]
+              found=[x["url"] for x in candidates if x["digests"]["sha256"]==sha and x["filename"].endswith(".whl") and x["url"].startswith("https://files.pythonhosted.org/")]
+              if len(found)!=1:raise ValueError("Reviewed distribution unavailable for "+name)
+              wheel_urls.append(name+" @ "+found[0]+"#sha256="+sha)
+          Path("reviewed-wheels.txt").write_text("\n".join(wheel_urls)+"\n")
+          for row in sources:
+              if row["name"] in ["keyring","pywebview","pymobiledevice3","pillow","pyinstaller","pyinstaller-hooks-contrib","cryptography","packaging","xmltodict","wcwidth","python-dateutil","certifi","fastapi","starlette","pydantic","pydantic-core","sqlalchemy","stripe"]:pins[row["name"]]=row["version"]
           assert all(re.fullmatch(r'[a-zA-Z0-9_.+-]+',p) and re.fullmatch(r'[a-zA-Z0-9_.+-]+',v) for p,v in pins.items())
           Path("reviewed-pins.txt").write_text("".join(p+"=="+v+"\n" for p,v in sorted(pins.items())))
           PY
-          python -m pip install -c reviewed-pins.txt --report mac-pip-inputs.json 'pymobiledevice3==11.49.5' 'keyring==25.7.0' 'cryptography==50.0.2' 'PyInstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10' 'pillow==13.0.0' 'pywebview==6.2.1' 'xmltodict==1.0.4'
+          python -m pip install -r reviewed-wheels.txt -c reviewed-pins.txt --report mac-pip-inputs.json 'pymobiledevice3==11.49.5' 'keyring==25.7.0' 'cryptography==50.0.2' 'PyInstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10' 'pillow==13.0.0' 'pywebview==6.2.1' 'xmltodict==1.0.4'
           for formula in libb2 openssl@3 gettext readline; do
             prefix="$(cd "$(brew --prefix "$formula")" && pwd -P)"
             dest="mac-homebrew-receipts/$formula"
