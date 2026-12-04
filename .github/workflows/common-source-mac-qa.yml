@@ -86,7 +86,7 @@ jobs:
               result["nativeLibraries"][formula]={"reviewed":files[component],"installed":observed}
               ready=ready and files[component] in observed
           result["matchesReviewedToolchain"]=ready
-          Path("../common-mac-go-environment.json").write_text(json.dumps(result,indent=2)+"\n")
+          Path("../common-mac-compare-environment.json").write_text(json.dumps(result,indent=2)+"\n")
           print(json.dumps(result))
           if not ready:raise SystemExit("The runner differs from the reviewed release inputs")
           Path("../reviewed-python").write_text(binary)
@@ -97,8 +97,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP"
-          if test -f common-mac-go-environment.json; then
-            gh release upload direct-mac-qa-20261204 common-mac-go-environment.json --repo "$GITHUB_REPOSITORY"
+          if test -f common-mac-compare-environment.json; then
+            gh release upload direct-mac-qa-20261204 common-mac-compare-environment.json --repo "$GITHUB_REPOSITORY"
           fi
       - name: Rebuild and verify the application from the shared source
         shell: bash
@@ -145,11 +145,24 @@ jobs:
           export PATH="$RUNNER_TEMP/go-tools/go/bin:$PATH"
           go version
           python -m scripts.prepare_mac_qa_evidence build/mac-reviewed-source
+          export KARELESS_MAC_QA_EVIDENCE_DIAGNOSTICS=1
           KARELESS_BUILD_PROVENANCE=build/mac-reviewed-source/provenance.json bash scripts/build_macos_app.sh
           dist/Kareless.app/Contents/MacOS/Kareless --self-check
           dist/Kareless.app/Contents/Resources/KarelessDeviceCLI/KarelessDeviceCLI crash --help
           python -m scripts.publish_update bundle --platform macos-arm64 --version 2.22.0 --input dist/Kareless.app --out "$RUNNER_TEMP/common-mac-2.22.0.zip"
           python -c 'from pathlib import Path; import os; from scripts.release_compliance import verify_archive; print(verify_archive(Path(os.environ["RUNNER_TEMP"])/"common-mac-2.22.0.zip","macos-arm64","2.22.0"))'
+      - name: Retain native build input metadata for attribution review
+        if: failure()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/current"
+          if [[ -f build/Kareless/Analysis-00.toc && -f build/KarelessDeviceCLI/Analysis-00.toc ]]; then
+            ditto -c -k build/Kareless/Analysis-00.toc "$RUNNER_TEMP/mac-gui-analysis.zip"
+            ditto -c -k build/KarelessDeviceCLI/Analysis-00.toc "$RUNNER_TEMP/mac-cli-analysis.zip"
+            gh release upload direct-mac-qa-20261204 "$RUNNER_TEMP/mac-gui-analysis.zip" "$RUNNER_TEMP/mac-cli-analysis.zip" --repo "$GITHUB_REPOSITORY"
+          fi
       - name: Save a verified rebuild for native testing
         env:
           GH_TOKEN: ${{ github.token }}
