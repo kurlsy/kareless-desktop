@@ -1,0 +1,101 @@
+name: Signed Apple Silicon upgrade
+on:
+  push:
+    branches: [qa/direct-mac-20261204]
+    paths: ['.github/workflows/direct-mac-upgrade-qa.yml']
+permissions:
+  contents: read
+jobs:
+  upgrade:
+    if: github.repository == 'kurlsy/kareless-desktop'
+    runs-on: macos-15
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - name: Download and verify the release and historical QA inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ "$(uname -m)" == arm64 ]]
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/469535896" --jq .draft)" == true ]]
+          for pair in 833406043:manifest.json 833406345:update.zip 833406452:older.zip 833393925:installer.dmg; do
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/${pair%%:*}" > "${pair#*:}"
+          done
+          shasum -a 256 -c <<'HASHES'
+          0c58683ca451a1f648064ededdd8fe915428b5dacaa922080f14a3d581e21c66  manifest.json
+          556db73345c166d681c71c60b3b2e1ddcd4b401a33372874b3bf0c8d7d0ab79f  update.zip
+          d0c8211822a11dbad4a46edde86ce41961ff4b92c5606bebac06a78783dd2331  older.zip
+          d627d5a2a9b6d0f55a2d33428859474fa743ad40db6d1075484385e9260c197f  installer.dmg
+          HASHES
+      - name: Build the historical 2.21.0 GUI and install the trust-updated baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir src image profile profile/Applications
+          unzip -qq older.zip -d src
+          hdiutil attach -readonly -nobrowse -mountpoint "$PWD/image" installer.dmg
+          command -v python3.12
+          python3.12 -m venv qa-env
+          source qa-env/bin/activate
+          python -m pip --disable-pip-version-check install --quiet 'PyInstaller==6.22.3' 'pyinstaller-hooks-contrib==2026.10' 'pymobiledevice3==11.49.5' 'pywebview==6.2.1' 'keyring==25.7.0' 'cryptography==50.0.2' 'pillow==13.0.0' 'xmltodict==1.0.4'
+          cd src
+          python -m PyInstaller --noconfirm --windowed --onedir --name Kareless --icon assets/kareless.icns --collect-all webview --collect-all pymobiledevice3 --collect-data pykdebugparser --hidden-import copilot --hidden-import membership_storage --collect-all keyring --hidden-import pathfinder --hidden-import pymobiledevice3.remote.userspace_tunnel --hidden-import pymobiledevice3.services.dvt.instruments.location_simulation --add-data 'assets:assets' launcher.pyw > "$RUNNER_TEMP/older-build.log" 2>&1 || { tail -40 "$RUNNER_TEMP/older-build.log"; exit 1; }
+          old="$PWD/dist/Kareless.app"
+          official="$RUNNER_TEMP/image/Kareless.app"
+          ditto "$official/Contents/Resources/KarelessDeviceCLI" "$old/Contents/Resources/KarelessDeviceCLI"
+          cp "$official/Contents/MacOS/KarelessUpdater" "$old/Contents/MacOS/KarelessUpdater"
+          echo '{"product":"Kareless","version":"2.21.0","platform":"macos-arm64"}' > "$old/Contents/Resources/release.json"
+          codesign --force --sign - "$old"
+          codesign --verify --strict --deep "$old"
+          export HOME="$RUNNER_TEMP/profile"
+          cp "$RUNNER_TEMP/image/Install Kareless.command" "$PWD/dist/Install Kareless.command"
+          "$PWD/dist/Install Kareless.command" --install-only
+          hdiutil detach "$RUNNER_TEMP/image"
+          "$HOME/Applications/Kareless.app/Contents/MacOS/Kareless" --self-check
+          jq -e '.ok == true and .packaged == true and .version == "2.21.0"' "$HOME/.kareless/logs/install-check.json"
+      - name: Apply the publisher-signed full update and relaunch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          export HOME="$PWD/profile" KARELESS_DATA_DIR="$PWD/profile/.kareless"
+          app="$HOME/Applications/Kareless.app"
+          cp "$app/Contents/MacOS/KarelessUpdater" "$PWD/updater"
+          ./updater -verify-only -platform macos-arm64 -manifest manifest.json -archive update.zip
+          printf '%s' "$GITHUB_RUN_ID" > "$KARELESS_DATA_DIR/qa-persistence"
+          service="kareless-qa-$GITHUB_RUN_ID"
+          security add-generic-password -a qa -s "$service" -w "test-$GITHUB_RUN_ID"
+          trap 'security delete-generic-password -a qa -s "$service" >/dev/null 2>&1 || true' EXIT
+          "$app/Contents/MacOS/Kareless" --self-check &
+          engine=$!
+          ./updater -platform macos-arm64 -manifest manifest.json -archive update.zip -install "$app" -wait-pid "$engine"
+          wait "$engine"
+          [[ "$(cat "$KARELESS_DATA_DIR/qa-persistence")" == "$GITHUB_RUN_ID" ]]
+          [[ "$(security find-generic-password -a qa -s "$service" -w)" == "test-$GITHUB_RUN_ID" ]]
+          backups=("$app".backup-2.21.0-*)
+          [[ ${#backups[@]} == 1 && -d "${backups[0]}" ]]
+          [[ "$(plutil -extract version raw -o - "${backups[0]}/Contents/Resources/release.json")" == '2.21.0' ]]
+          codesign --verify --deep --strict "$app"
+          [[ "$(plutil -extract version raw -o - "$app/Contents/Resources/release.json")" == '2.22.0' ]]
+          "$app/Contents/MacOS/Kareless" --self-check
+          jq -e '.ok == true and .packaged == true and .version == "2.22.0" and .errors == []' "$KARELESS_DATA_DIR/logs/install-check.json"
+          "$app/Contents/Resources/KarelessDeviceCLI/KarelessDeviceCLI" crash --help >/dev/null
+          grep -Fq 'Update succeeded to v2.22.0;' "$HOME/.kareless/logs/updater.log"
+          if ./updater -platform macos-arm64 -manifest manifest.json -archive update.zip -install "$app" -wait-pid 2147483646 > replay.log 2>&1; then exit 1; fi
+          grep -Fq 'update version must exceed installed version' replay.log
+          jq -n --arg run "$GITHUB_RUN_ID" '{run:$run,from:"2.21.0",to:"2.22.0",platform:"macos-arm64",baseline:"historical GUI built with current publisher pin and customer native helper",transport:"unpublished draft",manifestSha256:"0c58683ca451a1f648064ededdd8fe915428b5dacaa922080f14a3d581e21c66",archiveSha256:"556db73345c166d681c71c60b3b2e1ddcd4b401a33372874b3bf0c8d7d0ab79f",signatureVerified:true,backupVerified:true,updatedAppRelaunched:true,selfCheckPassed:true,deviceCliPassed:true,qaSettingsAndKeychainItemPreserved:true,equalVersionRejected:true}' > direct-mac-upgrade-result.json
+          cat direct-mac-upgrade-result.json
+      - name: Save the upgrade receipt in the unpublished release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/releases/469535896" --jq .draft)" == true ]]
+          gh release upload direct-mac-qa-20261204 direct-mac-upgrade-result.json --repo "$GITHUB_REPOSITORY"
